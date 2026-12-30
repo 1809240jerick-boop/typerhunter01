@@ -22,7 +22,7 @@ const Game = (() => {
   const DIVE_TIME = 0.5;        // seconds the dive takes
   const FALL_TIME = 1.2;        // mummy collapsing...
   const RISE_TIME = 0.9;        // ...and getting back up
-  const STAGGER_TIME = 0.5;     // red hog recovering after a hit
+  const STAGGER_TIME = 0.8;     // red hog stunned after a hit
   const KNOCKBACK = 220;        // how far a wounded mummy is thrown back
 
   // Power up: Thunder Strike
@@ -302,6 +302,11 @@ const Game = (() => {
   }
 
   // ---------- Waves ----------
+  // The mummy and the red hog are never on the field together: while one of them
+  // is alive, the other waits its turn and the next animal in line comes instead.
+  const RIVAL = { mummy: "redhog", redhog: "mummy" };
+  const nextInLine = () => s.queue.findIndex((kind) => !alive().some((e) => e.kind === RIVAL[kind]));
+
   // How many [hogs, bats, mummies] each wave has.
   function waveCounts(wave) {
     const first = [[3, 0, 0], [5, 0, 0], [5, 0, 0], [5, 2, 0], [6, 3, 0], [6, 4, 0], [7, 4, 0], [5, 3, 1]];
@@ -397,7 +402,7 @@ const Game = (() => {
       enemy.lane = 2;
       enemy.y = LANES[2];
       enemy.base = waveSpeed(s.wave);     // a normal hog's speed
-      enemy.speed = enemy.base * 2;
+      enemy.speed = enemy.base;       // hits: normal, normal, then half
       enemy.lives = 3;
     } else if (kind === "minion") {
       enemy.y = LANES[1 + Math.floor(Math.random() * 2)];
@@ -648,15 +653,16 @@ const Game = (() => {
     s.typos++;
     penalty(TYPO_POINTS);
     drainCharge();
-    for (const b of s.enemies) {
-      if (!targetable(b) || b.kind === "king") continue;
-      b.rage = RAGE_TIME;
-      b.lunge = Math.min(LUNGE * 2, b.lunge + LUNGE);
-    }
-    const king = s.boss;
-    if (king && !king.dead && ["move", "leap", "recoil"].includes(king.state)) {
-      king.rage = RAGE_TIME;
-      king.lunge = Math.min(KING_STEP * 2, king.lunge + KING_STEP);
+    // Only one monster gets angry: the one you are typing, or else the closest one.
+    const culprit = s.target ?? s.enemies.filter(targetable).sort((a, b) => a.x - b.x)[0];
+    if (culprit?.kind === "king") {
+      if (["move", "leap", "recoil"].includes(culprit.state)) {
+        culprit.rage = RAGE_TIME;
+        culprit.lunge = Math.min(KING_STEP * 2, culprit.lunge + KING_STEP);
+      }
+    } else if (culprit) {
+      culprit.rage = RAGE_TIME;
+      culprit.lunge = Math.min(LUNGE * 2, culprit.lunge + LUNGE);
     }
     buzz();
   }
@@ -688,7 +694,7 @@ const Game = (() => {
       e.speed *= 3.5;
       e.word = pickWord("mummy", 1) || e.word;
     } else if (e.kind === "redhog" && e.lives > 1) {
-      // First hit: back to normal speed. Second hit: half speed.
+      // First hit: stays at normal speed. Second hit: half speed.
       e.lives--;
       Object.assign(e, { state: "stagger", timer: 0, typed: 0, rage: 0, lunge: 0 });
       e.speed = e.base * (e.lives === 2 ? 1 : 0.5);
@@ -917,8 +923,9 @@ const Game = (() => {
     s.typeAnim = Math.max(0, s.typeAnim - dt);
     s.banner -= dt;
     s.spawnIn -= dt;
-    if (s.queue.length && s.spawnIn <= 0 && spawn(s.queue[0], !s.boss && s.queue.length === 1)) {
-      s.queue.shift();
+    const next = nextInLine();
+    if (next >= 0 && s.spawnIn <= 0 && spawn(s.queue[next], !s.boss && s.queue.length === 1)) {
+      s.queue.splice(next, 1);
       s.spawnIn = s.boss ? HORDE_GAP[Math.max(0, s.boss.phase - 1)] : Math.max(0.9, 3.2 - s.wave * 0.18);
     }
 
